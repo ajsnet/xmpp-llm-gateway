@@ -1,0 +1,76 @@
+[package]
+name = "xmpplg"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.96.0"
+description = "XMPP gateway daemon bridging LLM coding agents and XMPP via a spool-file protocol"
+license = "GPL-3.0-only"
+
+[dependencies]
+anyhow = "1.0"
+chrono = "0.4"
+clap = { version = "4.6", features = ["derive", "env"] }
+config = "0.15"
+jid = "0.12"
+libc = "0.2"
+notify = "9.0"
+serde = { version = "1.0", features = ["derive"] }
+tempfile = "3.27.0"
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "signal", "sync", "time", "fs", "io-util", "process"] }
+tokio-xmpp = { version = "6.0", features = ["insecure-tcp"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# escape-hatch is NOT unused: it gates xmpp's higher-level surface
+# (Agent::send_stanza, Event::Message/Presence) used throughout daemon.rs.
+xmpp = { version = "0.7", features = ["escape-hatch"] }
+xmpp-parsers = "0.23"
+
+# .deb packaging metadata (built by cargo-deb in CI; see .github/workflows/build.yml).
+# xmpplg is a PER-USER service — no /etc conffile, no sysusers, no
+# dedicated daemon user. The systemd USER unit ships as a plain asset
+# (cargo-deb's systemd-units integration only installs SYSTEM units and
+# is intentionally NOT used; enabling is a per-user action:
+# `systemctl --user enable --now xmpplg`). packaging/debian/ holds only
+# the postinst (augmented at the #DEBHELPER# token).
+[package.metadata.deb]
+maintainer = "Aron Smith <ajs@endr.net>"
+copyright = "2025-2026 Aron Smith <ajs@endr.net>"
+license-file = ["COPYING", "0"]
+extended-description = """\
+xmpplg is a gateway daemon between an LLM coding agent and XMPP, inspired
+by the 2010 C daemon xmppcd. Incoming XMPP chat messages are written into
+a spool directory and optionally pushed to a handler program; outgoing
+messages are queued by moving prepared files into the spool's out/
+directory. The spool lives on per-user tmpfs ($XDG_RUNTIME_DIR/xmpplg by
+default) and is ephemeral IPC state, not durable storage: the agent keeps
+its own history. The daemon runs as a per-user systemd service — no root
+required."""
+depends = "$auto"
+section = "net"
+priority = "optional"
+assets = [
+    # cargo-deb replaces the target/release prefix with the real target dir.
+    ["target/release/xmpplg", "usr/bin/xmpplg", "755"],
+    ["target/release/xmpplg-send", "usr/bin/xmpplg-send", "755"],
+    # Sample config: NOT a conffile — the real config lives in
+    # ~/.config/xmpplg/config.toml. /usr/share (not /usr/share/doc)
+    # because distro base images path-exclude most of /usr/share/doc.
+    ["packaging/config.toml.example", "usr/share/xmpplg/config.toml.example", "644"],
+    # systemd USER unit: installed as a plain asset because
+    # cargo-deb's systemd-units integration only handles system units.
+    ["packaging/xmpplg.user.service", "usr/lib/systemd/user/xmpplg.service", "644"],
+    # Own copyright file: an asset at this path SUPPRESSES cargo-deb's
+    # auto-generated (GPL-only) one. Ours carries the GPL-3.0-only notice
+    # plus the MPL-2.0 dependency notice, referencing
+    # /usr/share/common-licenses (base-files, present everywhere) so the
+    # notices survive distro dpkg path-excludes of /usr/share/doc.
+    ["packaging/copyright", "usr/share/doc/xmpplg/copyright", "644"],
+    # Also ship the full MPL-2.0 text in the .deb (may not
+    # be extracted on distros that path-exclude /usr/share/doc — that is a
+    # distro config choice; the archive always carries it).
+    ["packaging/licenses/MPL-2.0.txt", "usr/share/doc/xmpplg/MPL-2.0.txt", "644"],
+]
+maintainer-scripts = "packaging/debian"
+# NOTE: no `systemd-units` key on purpose: it would make cargo-deb
+# scan for and install SYSTEM units + sysusers config. We ship a USER unit
+# as a plain asset instead; enabling is per-user (systemctl --user enable).

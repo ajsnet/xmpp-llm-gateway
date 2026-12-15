@@ -1,0 +1,24 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: xmpp-llm-gateway
+Upstream-Contact: Aron Smith <ajs@endr.net>
+Source: https://github.com/ajsnet/xmpp-llm-gateway
+
+Files: *
+Copyright: 2025-2026 Aron Smith <ajs@endr.net>
+License: GPL-3.0-only
+ xmpp-llm-gateway is free software: you can redistribute it and/or modify it
+ under the terms of the GNU General Public License as published by
+ the Free Software Foundation, version 3 of the License only.
+ .
+ On Debian systems, the complete text of the GNU General Public
+ License version 3 can be found in /usr/share/common-licenses/GPL-3.
+ .
+ This package links the xmpp-rs libraries (xmpp, tokio-xmpp,
+ xmpp-parsers, jid, sasl), which are licensed under the Mozilla
+ Public License version 2.0. On Debian systems, the complete text
+ of the Mozilla Public License version 2.0 can be found in
+ /usr/share/common-licenses/MPL-2.0. A copy of the MPL-2.0 text is
+ also installed at /usr/share/doc/xmpplg/MPL-2.0.txt (note: some
+ minimal/container distributions path-exclude most of
+ /usr/share/doc via /etc/dpkg/dpkg.cfg.d/excludes; the common-
+ licenses reference above always applies).

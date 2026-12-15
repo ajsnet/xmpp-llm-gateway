@@ -1,0 +1,25 @@
+[Unit]
+Description=XMPP gateway daemon (LLM coding agent <-> XMPP via spool files)
+Documentation=file:/usr/share/xmpplg/config.toml.example
+
+[Service]
+Type=simple
+# No --config: the daemon defaults to ~/.config/xmpplg/config.toml.
+# Runs unprivileged as the logging-in user; no root, no setuid anywhere.
+ExecStart=/usr/bin/xmpplg
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target
+
+# Notes:
+# - This is a USER unit (/usr/lib/systemd/user/). Enable per user with:
+#     systemctl --user enable --now xmpplg
+# - The spool defaults to $XDG_RUNTIME_DIR/xmpplg (per-user tmpfs,
+#   guaranteed present in a user manager; cleaned up when the user's last
+#   session ends unless lingering is enabled).
+# - No network-online.target here: user managers have their own target
+#   namespace, and the daemon reconnects with exponential backoff anyway.
+# - To run without an active login session: loginctl enable-linger <user>

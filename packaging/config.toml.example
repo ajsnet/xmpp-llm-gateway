@@ -1,0 +1,69 @@
+# xmpplg configuration — example file.
+#
+# Install for YOUR user (xmpplg is a per-user service, no root):
+#   mkdir -p ~/.config/xmpplg
+#   cp /usr/share/xmpplg/config.toml.example ~/.config/xmpplg/config.toml
+#   (edit the values below)
+#   systemctl --user enable --now xmpplg
+#
+# Minimal setup: set account.jid, account.server and account.password
+# under [account]. One daemon serves many XMPP personalities later
+# ([[account]] array — not yet enabled); all handlers run as THIS user.
+#
+# Unknown keys are rejected (the daemon will not start on a typo), so
+# every option below must match the names shown exactly.
+
+# Spool root (tmpfs). The daemon uses <spool>/<account.name>/{in,out}.
+# Default: $XDG_RUNTIME_DIR/xmpplg (per-user tmpfs; falls back to
+# /run/xmpplg outside a systemd user manager). Usually no need to set.
+#spool = "/run/user/1000/xmpplg"
+
+[account]
+# Spool directory name under the spool root. Must be a single path
+# component matching [A-Za-z0-9._-]+ (no "..", no leading dot).
+# Configured separately from the XMPP username so directory names
+# never contain "@".
+name = "agent-1"
+
+# Bare JID to log in as, e.g. "gateway@example.com"
+jid = "you@example.com"
+
+# XMPP server hostname, e.g. "example.com"
+server = "example.com"
+
+# Server port. Default: 5222 (STARTTLS) or 5223 (direct TLS).
+#port = 5222
+
+# Account password.
+password = "changeme"
+
+# TLS mode:
+#   "starttls" (default) — plain port + STARTTLS upgrade; the server must
+#                          advertise STARTTLS or we never connect
+#   "direct"             — implicit TLS (typically port 5223)
+#   "off"                — plaintext, no TLS at all
+#tls = "starttls"
+
+# Inbound sender allow-list: when set, ONLY these bare JIDs are delivered
+# to in/ and handed to on_message; everyone else is dropped at the gateway
+# (logged). Strongly recommended whenever on_message runs an agent — with
+# this unset, ANY XMPP user who can message you can drive your agent as
+# you. Entries must be bare JIDs with a username; resources carried by
+# incoming mail are ignored for matching.
+#allow_from = ["you@example.com"]
+
+# Optional inbound push hook: for EVERY incoming message the daemon writes
+# the message to <spool>/in/<id> and runs:
+#     <on_message> <message-file-path>
+# The file is deleted when the handler exits (not at launch). The handler
+# runs AS THE DAEMON'S USER — i.e. you; different accounts may use
+# different handlers, all inside your own permission universe. Default:
+# none — incoming message files are written to in/ and left there (the
+# spool is ephemeral tmpfs, so they are lost on restart; the agent keeps its own
+# history).
+#on_message = "/usr/local/bin/xmpplg-incoming"
+
+# Upper bound on the on_message handler's runtime in seconds (default 30).
+# On expiry the handler is killed, the message file deleted, a warning
+# logged.
+#handler_timeout_secs = 30

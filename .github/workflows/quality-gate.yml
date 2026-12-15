@@ -1,0 +1,64 @@
+# Quality gate: format, lint, and tests on every push to master and every
+# PR (including fork PRs).
+#
+# Why this workflow exists alongside build.yml (the two are deliberately
+# split, not redundant):
+#   - build.yml only triggers on master pushes, v* tags, and manual
+#     dispatch — PRs never run it, so this is their ONLY check. (build.yml
+#     also publishes releases and needs contents:write; it is not shaped
+#     for fork PRs.)
+#   - build.yml runs no fmt/clippy/cargo-test at all, so even on master
+#     this is the only gate between a commit and the published .deb.
+# Division of labour: quality-gate.yml = fast checks on everything;
+# build.yml = the official shippable artifact (AGENTS.md: GitHub Actions
+# is the official build target).
+# Trigger note: `push` is master-only on purpose — gating every branch
+# push AND pull_request ran the same commit twice for same-repo PRs.
+# Feature branches are covered when their PR opens; direct pushes to a
+# branch with no PR are unchecked until one does.
+
+name: quality gate (fmt, clippy, test)
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+# Concurrency 1: one gate run at a time, globally. A newer push cancels
+# the in-flight run — stale check results for a superseded commit are
+# noise, and the newer commit gets its own gate run anyway.
+concurrency:
+  group: quality-gate
+  cancel-in-progress: true
+
+# Read-only is all this job needs (checkout + build). Fork PRs get the
+# same minimal grant.
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      # AGENTS.md: clippy must be clean before commit; these steps enforce
+      # it on everything that lands on any branch.
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test
+        run: cargo test
+      # Validates the release profile everywhere. On master this overlaps
+      # with build.yml's `cargo deb` (same release compile) — kept anyway:
+      # it is the only release-profile check on PRs/branches, and it is
+      # cheap under the shared rust-cache above.
+      - name: Build (release)
+        run: cargo build --release

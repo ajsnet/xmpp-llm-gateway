@@ -1,0 +1,186 @@
+# Build the .deb, publish it as a GitHub Release, and smoke-test it in a
+# container. This is the official build target (AGENTS.md): local builds
+# are for testing only; the .deb that ships is produced here on GitHub
+# runners.
+#
+# Triggers: pushes to master, version tags, manual dispatch. (PRs and
+# feature branches run the fast lint/test checks in quality-gate.yml
+# only.)
+#
+# Releases: every build publishes its .deb as a GitHub Release. Tag
+# pushes (v*) publish a FORMAL release under the tag — these are never
+# auto-deleted. Master builds get `build-<run>-<sha>` PRERELEASES, kept
+# under rolling retention: only the 10 newest prereleases (and their
+# tags) survive; older ones are deleted.
+
+name: build
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  workflow_dispatch:
+
+# Concurrency 1: builds serialize (never run two at once) so release
+# publishing and the prune step cannot race each other. Deliberately NO
+# cancel-in-progress: killing a run between "release create" and the
+# smoke job would leave half-published state; queued runs finish in
+# order instead (the 10-prerelease prune bounds the backlog).
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  deb:
+    name: Build .deb (x86_64-linux)
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install cargo-deb
+        uses: taiki-e/cache-cargo-install-action@v2
+        with:
+          tool: cargo-deb
+      - name: Build .deb
+        run: cargo deb
+      - name: Inspect package metadata
+        run: |
+          set -eux
+          dpkg-deb --info target/debian/*.deb
+          dpkg-deb --contents target/debian/*.deb
+          dpkg-deb -e target/debian/*.deb /tmp/ctl
+          ls -la /tmp/ctl
+          cat /tmp/ctl/postinst
+      - name: Publish GitHub Release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eux
+          short_sha=$(git rev-parse --short HEAD)
+          built_at=$(date -u +'%Y-%m-%d %H:%M UTC')
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            tag="$GITHUB_REF_NAME"
+            title="xmpplg $tag"
+            pre=""
+          else
+            tag="build-${GITHUB_RUN_NUMBER}-${short_sha}"
+            title="Build ${GITHUB_RUN_NUMBER} (${short_sha})"
+            pre="--prerelease"
+          fi
+          # Re-running the workflow on an existing tag: upload over it
+          # instead of failing on "release already exists".
+          gh release create "$tag" target/debian/*.deb \
+            --title "$title" \
+            --notes "Automated build of ${GITHUB_SHA} (${built_at})" \
+            $pre \
+            || gh release upload "$tag" target/debian/*.deb --clobber
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Prune old prereleases (keep the 10 newest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eux
+          # gh release list sorts newest-first; among PRERELEASES only,
+          # everything past position 10 is deleted (releases AND their
+          # tags). Formal v* releases are exempt from pruning.
+          gh release list --limit 100 --json tagName,isPrerelease \
+            --jq '.[] | select(.isPrerelease) | .tagName' \
+            | tail -n +11 \
+            | while read -r old; do
+                echo "deleting old prerelease: $old"
+                gh release delete "$old" --cleanup-tag --yes
+              done
+
+  smoke:
+    name: Install smoke test (${{ matrix.image }})
+    needs: deb
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # AGENTS.md distribution targets. debian:trixie first; ubuntu
+        # stands in for "current Ubuntu / Mint" (same dpkg/systemd stack).
+        image: [debian:trixie, ubuntu:24.04]
+    steps:
+      - name: Fetch .deb from the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eux
+          mkdir -p dist
+          gh release download "${{ needs.deb.outputs.tag }}" \
+            -R "$GITHUB_REPOSITORY" -p '*.deb' -D dist
+      - name: Install and smoke-test
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" \
+            "${{ matrix.image }}" bash -euxc '
+            export DEBIAN_FRONTEND=noninteractive
+            # systemd: not strictly required by the package anymore (no
+            # sysusers, no system unit, postinst is plain echo), but
+            # kept so the unit-file layout assertions run against a real
+            # systemd stack.
+            apt-get update
+            apt-get install -y --no-install-recommends systemd
+            dpkg -i /dist/xmpplg_*.deb
+
+            # --- file layout (per-user service) ---
+            dpkg-query -L xmpplg
+            test -x /usr/bin/xmpplg
+            test -x /usr/bin/xmpplg-send
+            test -f /usr/lib/systemd/user/xmpplg.service
+            test -f /usr/share/xmpplg/config.toml.example
+            # no system unit, no sysusers, no /etc conffile anymore
+            test ! -e /usr/lib/systemd/system/xmpplg.service
+            test ! -e /usr/lib/sysusers.d/xmpplg.conf
+            test ! -e /etc/xmpplg
+
+            # --- license notices ---
+            # The copyright file ALWAYS survives install (distro dpkg
+            # configs path-exclude most of /usr/share/doc but
+            # path-include copyright); the standalone MPL text is only
+            # guaranteed to be IN THE ARCHIVE on such distros.
+            test -s /usr/share/doc/xmpplg/copyright
+            grep -q "MPL-2.0" /usr/share/doc/xmpplg/copyright
+            dpkg-deb --contents /dist/xmpplg_*.deb | grep -q "MPL-2.0.txt"
+
+            # --- binaries run ---
+            xmpplg --version
+            xmpplg-send --help >/dev/null
+
+            # --- spool protocol works with no server ---
+            d=$(mktemp -d)
+            mkdir -p "$d/out"
+            xmpplg-send --spool "$d" test@example.com "hello from CI"
+            f=$(ls "$d"/out/*)
+            test "$(cat "$f")" = "To: test@example.com
+
+          hello from CI"
+
+            # --- config load paths error cleanly (no hang, non-zero exit) ---
+            if xmpplg --config /nonexistent/config.toml 2>/dev/null; then
+              echo "xmpplg should fail on a missing config" >&2
+              exit 1
+            fi
+            # default config path (~/.config/xmpplg/config.toml) must also
+            # fail cleanly when absent (HOME pointed at an empty dir)
+            if env HOME=/empty-home xmpplg 2>/dev/null; then
+              echo "xmpplg should fail on a missing default config" >&2
+              exit 1
+            fi
+            # xmpplg-send without --spool and without a config must fail
+            # cleanly rather than write somewhere made-up
+            if env -u XMPLLG_SPOOL HOME=/empty-home \
+              xmpplg-send test@example.com hi 2>/dev/null; then
+              echo "xmpplg-send should fail without a resolvable spool" >&2
+              exit 1
+            fi
+          '

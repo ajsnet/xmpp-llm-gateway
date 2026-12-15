@@ -1,0 +1,15 @@
+# Rust build artifacts (Cargo.lock is committed: binary crate, reproducible deb builds)
+/target
+
+# Agent harness files — local machine context, not part of the public repo.
+# Re-add individually (`git add -f`) if one should ever be published.
+/AGENTS.md
+/HANDOFF.md
+/REASONING.md
+/BACKLOG.md
+
+# local test credentials (E2E) — never commit
+.env
+
+# user scratch (session E2E tests)
+/test.msg
